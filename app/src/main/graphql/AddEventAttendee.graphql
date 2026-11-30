@@ -1,0 +1,11 @@
+
+mutation AddEventAttendee($username: String!, $eventName: String!) {
+    manualInput(
+        manualInputInput: {
+            username: $username
+            eventName: $eventName
+        }
+    ) {
+        id
+    }
+}

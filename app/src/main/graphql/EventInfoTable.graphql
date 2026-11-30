@@ -16,6 +16,7 @@ query EventInfoTable {
             username
             firstName
             lastName
+            email
         }
     }
 }

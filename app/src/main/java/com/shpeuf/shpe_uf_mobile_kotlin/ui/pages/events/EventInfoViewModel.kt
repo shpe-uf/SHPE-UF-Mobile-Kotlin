@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.shpeuf.shpe_uf_mobile_kotlin.DeleteEventMutation
 import com.shpeuf.shpe_uf_mobile_kotlin.EventInfoTableQuery
+import com.shpeuf.shpe_uf_mobile_kotlin.GetAttendanceUsersQuery
 import com.shpeuf.shpe_uf_mobile_kotlin.apolloClient
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -15,6 +16,8 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
 import java.util.TimeZone
+import com.shpeuf.shpe_uf_mobile_kotlin.AddEventAttendeeMutation
+import com.shpeuf.shpe_uf_mobile_kotlin.RemoveEventAttendeeMutation
 
 /*
  * Data + backend calls for the Event Info page (EventInfo.kt).
@@ -43,11 +46,14 @@ enum class Semester(val label: String, val backendValue: String) {
 }
 
 // Someone who's checked in to an event
+
 data class EventAttendee(
     val username: String,
     val firstName: String,
-    val lastName: String
+    val lastName: String,
+    val email: String
 )
+
 
 // One row in the table. It also carries the code and attendee list,
 // which the Manual Input and Info popups will probably want.
@@ -72,11 +78,21 @@ data class EventInfoItem(
 // A message the screen should show once as a toast (cleared with messageShown())
 data class EventInfoMessage(val text: String, val isError: Boolean)
 
+
+data class AttendanceMember(
+    val id: String,
+    val name: String,
+    val username: String,
+    val email: String
+)
+
 // Everything the Event Info screen needs to draw itself
 data class EventInfoUiState(
     val isLoading: Boolean = false,
     val error: String? = null,
     val events: List<EventInfoItem> = emptyList(),
+    val availableUsers: List<AttendanceMember> = emptyList(),
+    val isLoadingUsers: Boolean = false,
     val selectedSemester: Semester = Semester.current(),
     // Id of the event that's in the middle of being deleted (null if none)
     val deletingEventId: String? = null,
@@ -104,6 +120,187 @@ class EventInfoViewModel : ViewModel() {
     fun messageShown() {
         _uiState.update { it.copy(message = null) }
     }
+
+
+    fun loadUsers() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingUsers = true) }
+
+            try {
+                val response = apolloClient
+                    .query(GetAttendanceUsersQuery())
+                    .execute()
+
+                val users = response.data?.getUsers
+
+                if (users == null || response.hasErrors() || response.exception != null) {
+                    val error = response.errors?.firstOrNull()?.message
+                        ?: response.exception?.message
+                        ?: "Failed to load users"
+
+                    _uiState.update {
+                        it.copy(
+                            isLoadingUsers = false,
+                            message = EventInfoMessage(error, true)
+                        )
+                    }
+                    return@launch
+                }
+
+                val members = users.filterNotNull().map { user ->
+                    AttendanceMember(
+                        id = user.id,
+                        name = "${user.firstName} ${user.lastName}",
+                        username = user.username,
+                        email = user.email
+                    )
+                }
+
+                _uiState.update {
+                    it.copy(
+                        availableUsers = members,
+                        isLoadingUsers = false
+                    )
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isLoadingUsers = false,
+                        message = EventInfoMessage(
+                            e.message ?: "Failed to load users",
+                            true
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun addAttendee(
+        username: String,
+        eventName: String,
+        onSuccess: () -> Unit
+    ) {
+        viewModelScope.launch {
+            try {
+                val response = apolloClient.mutation(
+                    AddEventAttendeeMutation(
+                        username = username,
+                        eventName = eventName
+                    )
+                ).execute()
+
+                if (
+                    response.hasErrors() ||
+                    response.exception != null ||
+                    response.data?.manualInput == null
+                ) {
+                    val error = response.errors?.firstOrNull()?.message
+                        ?: response.exception?.message
+                        ?: "Failed to add attendee"
+
+                    _uiState.update {
+                        it.copy(
+                            message = EventInfoMessage(
+                                "Error: $error",
+                                isError = true
+                            )
+                        )
+                    }
+                    return@launch
+                }
+
+                _uiState.update {
+                    it.copy(
+                        message = EventInfoMessage(
+                            "Attendee added successfully",
+                            isError = false
+                        )
+                    )
+                }
+
+                onSuccess()
+                loadEvents()
+
+            } catch (e: Exception) {
+                Log.e("EventInfoViewModel", "Add attendee error", e)
+
+                _uiState.update {
+                    it.copy(
+                        message = EventInfoMessage(
+                            "Error: ${e.message ?: "Failed to add attendee"}",
+                            isError = true
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+
+    fun removeAttendee(
+        username: String,
+        eventName: String,
+        onSuccess: () -> Unit
+    ) {
+        viewModelScope.launch {
+            try {
+                val response = apolloClient.mutation(
+                    RemoveEventAttendeeMutation(
+                        username = username,
+                        eventName = eventName
+                    )
+                ).execute()
+
+                if (
+                    response.hasErrors() ||
+                    response.exception != null ||
+                    response.data?.removeUserFromEvent == null
+                ) {
+                    val error = response.errors?.firstOrNull()?.message
+                        ?: response.exception?.message
+                        ?: "Failed to remove attendee"
+
+                    _uiState.update {
+                        it.copy(
+                            message = EventInfoMessage(
+                                "Error: $error",
+                                isError = true
+                            )
+                        )
+                    }
+                    return@launch
+                }
+
+                _uiState.update {
+                    it.copy(
+                        message = EventInfoMessage(
+                            "Attendee removed successfully",
+                            isError = false
+                        )
+                    )
+                }
+
+                onSuccess()
+                loadEvents()
+
+            } catch (e: Exception) {
+                Log.e("EventInfoViewModel", "Remove attendee error", e)
+
+                _uiState.update {
+                    it.copy(
+                        message = EventInfoMessage(
+                            "Error: ${e.message ?: "Failed to remove attendee"}",
+                            isError = true
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+
+
 
     // Deletes an event, then reloads the table. Only one delete runs at a time.
     // Heads up: the backend's deleteEvent finds the event by NAME, not id,
@@ -185,7 +382,8 @@ class EventInfoViewModel : ViewModel() {
                                 EventAttendee(
                                     username = user.username,
                                     firstName = user.firstName,
-                                    lastName = user.lastName
+                                    lastName = user.lastName,
+                                    email = user.email
                                 )
                             }
                         )

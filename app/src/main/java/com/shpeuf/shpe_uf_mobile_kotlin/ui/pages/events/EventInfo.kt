@@ -35,6 +35,12 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.shpeuf.shpe_uf_mobile_kotlin.R
 import com.shpeuf.shpe_uf_mobile_kotlin.ui.theme.ThemeColors
+import com.shpeuf.shpe_uf_mobile_kotlin.ui.pages.admin.events.EventInfoDialog
+import com.shpeuf.shpe_uf_mobile_kotlin.ui.pages.admin.events.ManualInputDialog
+import com.shpeuf.shpe_uf_mobile_kotlin.ui.pages.admin.events.AttendanceUser
+import com.shpeuf.shpe_uf_mobile_kotlin.ui.pages.admin.events.EventAttendee as PopupAttendee
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 
 /*
  * Event Info page (Admin Panel -> Event Info)
@@ -93,6 +99,62 @@ fun EventInfoScreen(
 
     // The event whose Delete button was tapped. While this isn't null the popup is showing.
     var pendingDelete by remember { mutableStateOf<EventInfoItem?>(null) }
+    var selectedInfoEvent by remember {
+        mutableStateOf<EventInfoItem?>(null)
+    }
+
+    var selectedManualEvent by remember {
+        mutableStateOf<EventInfoItem?>(null)
+    }
+
+    // Event whose attendance will be exported
+    var csvEvent by remember {
+        mutableStateOf<EventInfoItem?>(null)
+    }
+
+    val saveCsv = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/csv")
+    ) { uri ->
+        val event = csvEvent
+
+        if (uri != null && event != null) {
+            try {
+                fun csvCell(value: String): String =
+                    "\"" + value.replace("\"", "\"\"") + "\""
+
+                val csvText = buildString {
+                    appendLine("Name,Username,Email")
+
+                    event.users.forEach { user ->
+                        val name = "${user.firstName} ${user.lastName}"
+                        appendLine(
+                            listOf(name, user.username, user.email)
+                                .joinToString(",") { csvCell(it) }
+                        )
+                    }
+                }
+
+                context.contentResolver.openOutputStream(uri)?.use {
+                    it.write(csvText.toByteArray(Charsets.UTF_8))
+                } ?: error("Could not open selected file")
+
+                showCustomToast(
+                    context,
+                    "Attendance CSV saved",
+                    isError = false
+                )
+            } catch (e: Exception) {
+                showCustomToast(
+                    context,
+                    "Could not save CSV: ${e.message}",
+                    isError = true
+                )
+            }
+        }
+
+        csvEvent = null
+    }
+
 
     // Show a toast whenever the ViewModel has something to say (e.g. "Event deleted"),
     // then clear it so it doesn't show again on recomposition.
@@ -109,8 +171,13 @@ fun EventInfoScreen(
         onBack = onBack,
         onRefresh = viewModel::loadEvents,
         onSemesterSelected = viewModel::selectSemester,
-        onManualInputClick = onManualInputClick,
-        onInfoClick = onInfoClick,
+        onManualInputClick = { event ->
+            selectedManualEvent = event
+            viewModel.loadUsers()
+        },
+        onInfoClick = { event ->
+            selectedInfoEvent = event
+        },
         onDeleteClick = { pendingDelete = it }
     )
 
@@ -126,6 +193,79 @@ fun EventInfoScreen(
             onDismiss = { pendingDelete = null }
         )
     }
+    selectedInfoEvent?.let { event ->
+
+        EventInfoDialog(
+            eventName = event.name,
+            eventCode = event.code,
+
+            attendees = event.users.map { user ->
+                PopupAttendee(
+                    id = user.username,
+                    name = "${user.firstName} ${user.lastName}",
+                    username = user.username,
+                    email = user.email
+                )
+            },
+
+            onDismiss = {
+                selectedInfoEvent = null
+            },
+
+            onRemoveAttendee = { attendee ->
+                viewModel.removeAttendee(
+                    username = attendee.username,
+                    eventName = event.name,
+                    onSuccess = {
+                        selectedInfoEvent = null
+                    }
+                )
+            },
+
+            onDownloadCsv = {
+                csvEvent = event
+                saveCsv.launch("${event.code}_attendance.csv")
+            }
+        )
+    }
+    // Manual Input popup
+
+    selectedManualEvent?.let { event ->
+
+        // Users already attending this event
+        val attendingUsernames = event.users
+            .map { it.username }
+            .toSet()
+
+        // Available SHPE members who haven't attended
+        val availableUsers = uiState.availableUsers
+            .filter { member ->
+                member.username !in attendingUsernames
+            }
+            .map { member ->
+                AttendanceUser(
+                    id = member.username,
+                    name = member.name
+                )
+            }
+
+        ManualInputDialog(
+            users = availableUsers,
+            onDismiss = {
+                selectedManualEvent = null
+            },
+            onAddUser = { user ->
+                viewModel.addAttendee(
+                    username = user.id,
+                    eventName = event.name,
+                    onSuccess = {
+                        selectedManualEvent = null
+                    }
+                )
+            }
+        )
+    }
+
 }
 
 // Confirmation popup for deleting an event. "Yes, delete" calls onConfirm,
