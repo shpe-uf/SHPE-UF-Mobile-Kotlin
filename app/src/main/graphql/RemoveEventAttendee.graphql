@@ -1,0 +1,11 @@
+
+mutation RemoveEventAttendee($username: String!, $eventName: String!) {
+    removeUserFromEvent(
+        manualInputInput: {
+            username: $username
+            eventName: $eventName
+        }
+    ) {
+        id
+    }
+}

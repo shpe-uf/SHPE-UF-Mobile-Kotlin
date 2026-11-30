@@ -1,0 +1,10 @@
+
+query GetAttendanceUsers {
+    getUsers {
+        id
+        firstName
+        lastName
+        username
+        email
+    }
+}
