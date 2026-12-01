@@ -160,9 +160,14 @@ fun BottomNavigationBar(navController: NavHostController, isDarkMode: Boolean, i
                 },
                 selected = currentRoute == item.title,
                 onClick = {
-                    navController.navigate(item.title) {
-                        launchSingleTop = true
-                        restoreState = true
+                    if (currentRoute != item.title) {
+                        navController.navigate(item.title) {
+                            popUpTo(navController.graph.startDestinationId) {
+                                saveState = true
+                            }
+                            launchSingleTop = true
+                            restoreState = true
+                        }
                     }
                 }
             )
